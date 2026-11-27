@@ -1,0 +1,70 @@
+trigger:
+  branches:
+    include:
+      - main
+
+variables:
+  vmImage: ubuntu-latest
+  nodeVersion: 24.x
+  appServiceName: techwithbsk
+
+stages:
+  - stage: Build
+    displayName: Build deployment ZIP
+    jobs:
+      - job: BuildApp
+        displayName: Package Node.js app
+        pool:
+          vmImage: $(vmImage)
+        steps:
+          - checkout: self
+
+          - task: NodeTool@0
+            displayName: Use Node.js $(nodeVersion)
+            inputs:
+              versionSpec: $(nodeVersion)
+
+          - task: Npm@1
+            displayName: Install production dependencies
+            inputs:
+              command: custom
+              workingDir: $(Build.SourcesDirectory)/src
+              customCommand: ci --omit=dev
+
+          - task: ArchiveFiles@2
+            displayName: Create deployment ZIP
+            inputs:
+              rootFolderOrFile: $(Build.SourcesDirectory)/src
+              includeRootFolder: false
+              archiveType: zip
+              archiveFile: $(Build.ArtifactStagingDirectory)/app.zip
+              replaceExistingArchive: true
+
+          - publish: $(Build.ArtifactStagingDirectory)/app.zip
+            artifact: app-package
+            displayName: Publish deployment ZIP
+
+  - stage: Deploy
+    displayName: Deploy to Linux App Service
+    dependsOn: Build
+    condition: succeeded()
+    jobs:
+      - deployment: DeployApp
+        displayName: Deploy techwithbsk
+        environment: Dev
+        pool:
+          vmImage: $(vmImage)
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - download: current
+                  artifact: app-package
+
+                - task: AzureWebApp@1
+                  displayName: Deploy ZIP to techwithbsk
+                  inputs:
+                    azureSubscription: 'terraform-spn'
+                    appType: webAppLinux
+                    appName: $(appServiceName)
+                    package: $(Pipeline.Workspace)/app-package/app.zip
